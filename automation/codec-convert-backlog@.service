@@ -1,0 +1,13 @@
+[Unit]
+Description=Convert the backlog of uncompressed Wazuh indices, hands-off (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=codecconvert
+ExecStart=/usr/local/sbin/codec-convert-run.sh %i --backlog
+Nice=10
+IOSchedulingClass=idle
+# a backlog run can take days; never kill it half-way (a started merge cannot be undone or cancelled anyway)
+TimeoutStartSec=infinity

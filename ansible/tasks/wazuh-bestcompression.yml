@@ -1,0 +1,117 @@
+---
+# best_compression for NEW wazuh-alerts / wazuh-archives indices (legacy _template "wazuh-bestcompression", order 10).
+# Safe if repeated: it reads the template first and only PUTs when it is missing or different.
+# Existing indices are not touched (they keep their codec until convert-codec.sh rewrites them).
+#
+# Include it from any play in wazuh-maintenance.yml, for example the one that targets the indexers:
+#
+#   - name: best_compression template for new alert/archive indices
+#     ansible.builtin.include_tasks: tasks/wazuh-bestcompression.yml
+#     tags: [bestcompression]
+#
+# Variables (set them in group_vars / host_vars, or map your existing ones):
+#   wazuh_bc_indexer_url       https://<indexer>:9200 as seen from the host the task runs on
+#   wazuh_bc_indexer_user      default: admin
+#   wazuh_bc_indexer_password  required (keep it in vault)
+#   wazuh_bc_validate_certs    default: false
+#   wazuh_bc_replicas          optional: "0" also pins replicas to 0 (and auto_expand_replicas off).
+#                              Leave it undefined to set only the codec.
+#   wazuh_bc_allow_overwrite   default: false. true = replace a template that holds other settings.
+#   wazuh_bc_delegate_to       optional: run the API calls from this host instead of the play's host
+#                              (e.g. "localhost" when the Ansible server can reach port 9200).
+
+- name: best_compression template (runs once per play, cluster-wide setting)
+  run_once: true
+  delegate_to: "{{ wazuh_bc_delegate_to | default(omit) }}"
+  vars:
+    _bc_name: wazuh-bestcompression
+    _bc_url: "{{ wazuh_bc_indexer_url }}/_template/wazuh-bestcompression"
+    _bc_index_settings: >-
+      {{ {'codec': 'best_compression'}
+         | combine({'number_of_replicas': wazuh_bc_replicas | string, 'auto_expand_replicas': 'false'}
+                   if wazuh_bc_replicas is defined else {}) }}
+    _bc_body:
+      order: 10
+      index_patterns:
+        - "wazuh-alerts-4.x-*"
+        - "wazuh-archives-4.x-*"
+      settings:
+        index: "{{ _bc_index_settings }}"
+  block:
+    - name: best_compression | read the current template
+      ansible.builtin.uri:
+        url: "{{ _bc_url }}"
+        url_username: "{{ wazuh_bc_indexer_user | default('admin') }}"
+        url_password: "{{ wazuh_bc_indexer_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ wazuh_bc_validate_certs | default(false) }}"
+        return_content: true
+        status_code: [200, 404]
+      register: _bc_current
+      check_mode: false
+      no_log: true   # the request carries the password
+
+    - name: best_compression | keep the current definition
+      ansible.builtin.set_fact:
+        _bc_tpl: "{{ _bc_current.json[_bc_name] if _bc_current.status == 200 else {} }}"
+
+    - name: best_compression | stop if a PUT would drop other settings, mappings or aliases
+      ansible.builtin.assert:
+        that:
+          - >-
+            (wazuh_bc_allow_overwrite | default(false) | bool) or (
+              (_bc_tpl.get('settings', {}).get('index', {}).keys() | list
+                 | difference(_bc_index_settings.keys() | list) | length) == 0
+              and (_bc_tpl.get('mappings', {}) | length) == 0
+              and (_bc_tpl.get('aliases', {}) | length) == 0
+            )
+        fail_msg: >-
+          {{ _bc_name }} already holds values this task does not set: {{ _bc_tpl }}.
+          Add them to the task, or run with -e wazuh_bc_allow_overwrite=true.
+        quiet: true
+
+    - name: best_compression | decide whether a change is needed
+      ansible.builtin.set_fact:
+        _bc_needs_change: >-
+          {{ _bc_current.status == 404
+             or _bc_tpl['order'] != _bc_body['order']
+             or (_bc_tpl['index_patterns'] | sort) != (_bc_body['index_patterns'] | sort)
+             or _bc_tpl.get('settings', {}) != {'index': _bc_index_settings} }}
+
+    - name: best_compression | create or update the template
+      ansible.builtin.uri:
+        url: "{{ _bc_url }}"
+        method: PUT
+        url_username: "{{ wazuh_bc_indexer_user | default('admin') }}"
+        url_password: "{{ wazuh_bc_indexer_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ wazuh_bc_validate_certs | default(false) }}"
+        return_content: true
+        body_format: json
+        body: "{{ _bc_body }}"
+      register: _bc_put
+      changed_when: true
+      failed_when: not (_bc_put.json.acknowledged | default(false))
+      when: _bc_needs_change | bool
+      no_log: true
+
+    - name: best_compression | read the template back
+      ansible.builtin.uri:
+        url: "{{ _bc_url }}"
+        url_username: "{{ wazuh_bc_indexer_user | default('admin') }}"
+        url_password: "{{ wazuh_bc_indexer_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ wazuh_bc_validate_certs | default(false) }}"
+        return_content: true
+      register: _bc_after
+      when: not ansible_check_mode
+      no_log: true
+
+    - name: best_compression | verify
+      ansible.builtin.assert:
+        that:
+          - _bc_after.json[_bc_name]['order'] == _bc_body['order']
+          - (_bc_after.json[_bc_name]['index_patterns'] | sort) == (_bc_body['index_patterns'] | sort)
+          - _bc_after.json[_bc_name]['settings'] == {'index': _bc_index_settings}
+        success_msg: "{{ _bc_name }} in place: new alert/archive indices use {{ _bc_index_settings }}"
+      when: not ansible_check_mode

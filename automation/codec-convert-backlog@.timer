@@ -1,0 +1,10 @@
+[Unit]
+Description=Hands-off backlog conversion (%i): starts 2 min after enabling, then 30 min after each run ends
+
+[Timer]
+OnActiveSec=2min
+OnUnitInactiveSec=30min
+Unit=codec-convert-backlog@%i.service
+
+[Install]
+WantedBy=timers.target

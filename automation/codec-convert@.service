@@ -1,0 +1,12 @@
+[Unit]
+Description=Compress uncompressed Wazuh indices (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=codecconvert
+ExecStart=/usr/local/sbin/codec-convert-run.sh %i
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=24h

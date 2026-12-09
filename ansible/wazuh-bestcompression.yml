@@ -1,0 +1,111 @@
+---
+# best_compression and 0 replicas for NEW wazuh-alerts / wazuh-archives indices (legacy _template, order 10).
+# Preview: ansible-playbook -i inventory.ini wazuh-bestcompression.yml --ask-vault-pass --check
+# Apply:   ansible-playbook -i inventory.ini wazuh-bestcompression.yml --ask-vault-pass
+- name: Wazuh indexer - best_compression for new alert and archive indices
+  # The template is cluster-wide, so one indexer node is enough.
+  hosts: wazuh_indexer[0]
+  gather_facts: false
+
+  vars:
+    indexer_url: "https://{{ ansible_host | default(inventory_hostname) }}:9200"
+    indexer_user: "{{ vault_indexer_user | default('admin') }}"
+    indexer_password: "{{ vault_indexer_password }}"
+    indexer_validate_certs: false   # set true if the indexer host trusts the indexer CA
+    allow_overwrite: false          # true = replace a template that holds other settings
+    template_name: wazuh-bestcompression
+    template_body:
+      order: 10
+      index_patterns:
+        - "wazuh-alerts-4.x-*"
+        - "wazuh-archives-4.x-*"
+      settings:
+        # Keep the values quoted: the indexer returns them as strings and they are compared below.
+        index:
+          codec: "best_compression"
+          number_of_replicas: "0"
+          auto_expand_replicas: "false"   # Wazuh's template sets 0-1, which would override replicas
+
+  module_defaults:
+    ansible.builtin.uri:
+      url_username: "{{ indexer_user }}"
+      url_password: "{{ indexer_password }}"
+      force_basic_auth: true
+      validate_certs: "{{ indexer_validate_certs }}"
+      return_content: true
+
+  tasks:
+    - name: Read the cluster nodes
+      ansible.builtin.uri:
+        url: "{{ indexer_url }}/_cat/nodes?format=json&h=name"
+      register: nodes
+      check_mode: false
+
+    - name: Show which cluster is targeted
+      ansible.builtin.debug:
+        msg: "{{ nodes.json | map(attribute='name') | sort }}"
+
+    - name: Read the current template
+      ansible.builtin.uri:
+        url: "{{ indexer_url }}/_template/{{ template_name }}"
+        status_code: [200, 404]
+      register: current
+      check_mode: false
+
+    - name: Keep the current definition
+      ansible.builtin.set_fact:
+        current_tpl: "{{ current.json[template_name] if current.status == 200 else {} }}"
+
+    - name: Stop if a PUT would drop other settings, mappings or aliases
+      ansible.builtin.assert:
+        that:
+          - >-
+            allow_overwrite | bool or (
+              (current_tpl.get('settings', {}).get('index', {}).keys() | list
+                 | difference(template_body['settings']['index'].keys() | list) | length) == 0
+              and (current_tpl.get('mappings', {}) | length) == 0
+              and (current_tpl.get('aliases', {}) | length) == 0
+            )
+        fail_msg: >-
+          {{ template_name }} already holds values this playbook does not set: {{ current_tpl }}.
+          Add those values to template_body, then run with -e allow_overwrite=true.
+
+    - name: Decide whether a change is needed
+      ansible.builtin.set_fact:
+        needs_change: >-
+          {{ current.status == 404
+             or current_tpl['order'] != template_body['order']
+             or (current_tpl['index_patterns'] | sort) != (template_body['index_patterns'] | sort)
+             or current_tpl.get('settings', {}) != template_body['settings'] }}
+
+    - name: Report the pending change (check mode)
+      ansible.builtin.debug:
+        msg: "Would create or update {{ template_name }}"
+      changed_when: true
+      when: ansible_check_mode and (needs_change | bool)
+
+    - name: Create or update the template
+      ansible.builtin.uri:
+        url: "{{ indexer_url }}/_template/{{ template_name }}"
+        method: PUT
+        body_format: json
+        body: "{{ template_body }}"
+      register: put
+      changed_when: true
+      failed_when: not (put.json.acknowledged | default(false))
+      when: (needs_change | bool) and not ansible_check_mode
+
+    - name: Read the template back
+      ansible.builtin.uri:
+        url: "{{ indexer_url }}/_template/{{ template_name }}"
+      register: after
+      when: not ansible_check_mode
+
+    - name: Verify the template
+      ansible.builtin.assert:
+        that:
+          - after.json[template_name]['order'] == template_body['order']
+          - (after.json[template_name]['index_patterns'] | sort) == (template_body['index_patterns'] | sort)
+          - after.json[template_name]['settings'] == template_body['settings']
+        success_msg: "{{ template_name }} is in place; indices created from now on use best_compression with 0 replicas"
+      when: not ansible_check_mode

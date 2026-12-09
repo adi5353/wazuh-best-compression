@@ -1,0 +1,20 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -S error scripts/*.sh automation/*.sh
+      - name: python syntax
+        run: python3 -m py_compile scripts/verify-cluster.py
+      - name: secret scan (repo rules)
+        run: bash scripts/check-secrets.sh
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

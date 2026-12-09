@@ -1,0 +1,28 @@
+# secrets and per-environment config
+.env
+*.env
+!env.example
+*.pass
+.secret-patterns
+ansible/inventory.ini
+ansible/group_vars/**/vault.yml
+ansible/host_vars/
+
+# run output (contains index names, node names, sizes)
+*.out
+*.log
+logs/
+baseline-*.txt
+verify-*.txt
+dryrun-*.txt
+first-*.txt
+after-docs.txt
+snaplist.txt
+convert-codec.stop
+*.lock
+
+# misc
+*.bak*
+*.zip
+.gstack/
+__pycache__/
