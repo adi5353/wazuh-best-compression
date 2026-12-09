@@ -33,6 +33,7 @@ Scripts, systemd automation, an Ansible playbook and a field-tested runbook for 
 - [Security — keeping secrets out of git](#security--keeping-secrets-out-of-git)
 
 Full operator runbook (every command, big-cluster notes, the manual single-index procedure): **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
+The story behind it, as a blog post: **[docs/BLOG.md](docs/BLOG.md)**.
 
 ---
 
@@ -313,6 +314,7 @@ More in [RUNBOOK §7](docs/RUNBOOK.md#7-troubleshooting).
 ├── README.md
 ├── env.example                  # connection + run settings template (copy to .env)
 ├── docs/RUNBOOK.md              # full operator runbook
+├── docs/BLOG.md                 # blog post: why and how, with results
 ├── scripts/
 │   ├── convert-codec.sh         # the converter (dry run by default)
 │   ├── run-until-done.sh        # hands-off backlog runner

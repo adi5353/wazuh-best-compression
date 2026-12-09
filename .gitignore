@@ -26,3 +26,4 @@ convert-codec.stop
 *.zip
 .gstack/
 __pycache__/
+dist/
